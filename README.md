@@ -16,6 +16,8 @@ environment protection for free (it needs GitHub Enterprise on private repos).
 
 ## Applying (`.github/workflows/apply.yml`)
 
+An apply is a release. [RELEASE.md](./RELEASE.md) says what one carries, what gates it, and how it is recorded as a `dns-*` tag.
+
 1. **Dispatch the `apply` workflow.** A plain run is a **dry-run** — it prints the plan and changes
    nothing.
 2. **To execute,** dispatch with `apply=true`. That run enters the **`cloudflare-apply`
