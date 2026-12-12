@@ -33,8 +33,24 @@ jobs:
     # minted inside an apply run therefore carries environment=cloudflare-apply, which the broker
     # requires before it will mint a DNS-edit token.
     environment: ${{ inputs.apply && 'cloudflare-apply' || '' }}
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5
+        with:
+          fetch-depth: 0 # the dns-* tags, so the summary can list what this release carries
+      # RELEASE.md: a release is this run's commit of main, and it carries every commit since the last dns-* tag.
+      - name: What this release carries
+        id: release
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          last=$(git describe --tags --match 'dns-*' --abbrev=0 2>/dev/null || true)
+          {
+            echo "### DNS release at \`${sha:0:12}\`"
+            if [ -n "$last" ]; then echo "Since \`$last\`:"; git log --format='- %s' "$last..HEAD"; else echo "No earlier \`dns-*\` tag: the first recorded release."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -58,3 +74,23 @@ jobs:
           APPLY: ${{ inputs.apply }}
           ALLOW_DELETE: ${{ inputs.allow_delete }}
         run: node apply.mjs
+
+  # The release record (RELEASE.md): only after a REAL apply passed the cloudflare-apply gate and succeeded, tag the applied commit.
+  # Its own job so contents: write never sits next to the DNS-edit token. The tag is a record: GITHUB_TOKEN tags trigger no workflow.
+  tag:
+    needs: apply
+    if: ${{ inputs.apply && needs.apply.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the applied commit dns-<date>-<run>
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.apply.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no applied sha from the apply job"; exit 1; }
+          name="dns-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$name" -f sha="$SHA" >/dev/null
+          echo "tagged \`$name\` at \`${SHA:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
